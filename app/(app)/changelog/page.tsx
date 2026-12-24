@@ -4,6 +4,13 @@ import { Separator } from "@/components/ui/separator"
 import { formatDay } from "@/lib/format-date"
 const entries = [
   {
+    date: "2026-12-24",
+    version: "1.43.1",
+    title: "Features Are Back, and GitHub Never Runs Dry",
+    description:
+      "Features had disappeared from the board: the organization's Projects had grown past what GitHub answers in one query, so it refused every time and Gira kept asking. Projects now load in small batches, long ones side by side, and refresh in the background every five minutes. Gira also stops reading from GitHub when a tenth of your hourly allowance is left, so your other tools keep working. Until the hour resets it shows what it already loaded, and your own edits still go through. Blocked-by links are remembered for five minutes instead of being fetched on every load, and the footer shows the GraphQL allowance next to the REST one. The first load after a server restart takes longer, about 25 seconds with many Projects.",
+  },
+  {
     date: "2026-11-05",
     version: "1.43.0",
     title: "Projects Across Months, This Month's Work, a Lighter Rate Limit",
