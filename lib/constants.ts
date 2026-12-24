@@ -42,3 +42,7 @@ export type StatusName = (typeof STATUS_LABELS)[number]["name"];
 export type PriorityName = (typeof PRIORITY_LABELS)[number]["name"];
 export type EffortName = (typeof EFFORT_LABELS)[number]["name"];
 export type ImpactName = (typeof IMPACT_LABELS)[number]["name"];
+
+/** Share of the hourly GitHub allowance Gira leaves for the person's other
+ *  tools: it stops reading there. See lib/github/budget.ts. */
+export const RESERVE_FRACTION = 0.1;

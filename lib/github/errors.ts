@@ -11,6 +11,22 @@ export class GitHubApiError extends Error {
   }
 }
 
+/** One line for a failed GraphQL call. GitHub repeats the same error for every
+ *  field it left empty (3,256 times for one Projects query), so equal ones are
+ *  counted instead of printed. */
+export function describeGraphqlError(error: unknown): string {
+  const errors = (error as { errors?: { type?: string; message?: string }[] })?.errors;
+  if (!Array.isArray(errors) || errors.length === 0) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  const counts = new Map<string, number>();
+  for (const e of errors) {
+    const line = `${e.type ?? "ERROR"}: ${e.message}`;
+    counts.set(line, (counts.get(line) ?? 0) + 1);
+  }
+  return [...counts].map(([line, n]) => (n > 1 ? `${line} (${n} times)` : line)).join(" | ");
+}
+
 export function handleGitHubError(error: unknown): never {
   if (error instanceof RequestError) {
     const remaining = error.response?.headers["x-ratelimit-remaining"]

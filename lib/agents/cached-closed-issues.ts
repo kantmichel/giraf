@@ -1,6 +1,6 @@
 import type { Octokit } from "@octokit/rest";
 import { startOfMonth } from "date-fns";
-import { listRepoIssues } from "@/lib/github/issues";
+import { listRepoIssues, syncClosedStatusLabels } from "@/lib/github/issues";
 import {
   getCacheState,
   getCachedClosedIssuesInRange,
@@ -58,6 +58,9 @@ export async function fetchClosedIssuesWithCache(
       if (!issue.closedAt) return false;
       return issue.closedAt >= gap.from && issue.closedAt < gap.to;
     });
+    // Before caching, so the cache holds the corrected status. Cached with the
+    // old one, the issue would look uncorrected on every later load.
+    syncClosedStatusLabels(octokit, historical);
     upsertCachedClosedIssues(workspaceId, owner, repo, historical);
   }
 
