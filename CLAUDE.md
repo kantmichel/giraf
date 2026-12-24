@@ -45,6 +45,15 @@ asking for 100 issues × 20 blockers × 20 labels requests 40,000 nodes a page a
 will exhaust the hourly budget in a handful of loads. Fetch ids and shallow
 fields; resolve the rest from data already loaded.
 
+Every GraphQL query goes through `cachedQuery` (`lib/github/cached-query.ts`),
+which also remembers failures: a refused query retried on every load is how the
+budget disappears. Points are not the only limit either. GitHub refuses a single
+query that does too much work (`RESOURCE_LIMITS_EXCEEDED`), and data growth alone
+can push a working query over that line, so page in small steps.
+
+`lib/github/budget.ts` stops all reads when 10% of the hourly allowance is left.
+It sits in the shared client, so always get one from `getOctokit`.
+
 ## Dates
 
 All UI dates go through `lib/format-date.ts` — European ordering, 24-hour clock.

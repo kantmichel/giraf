@@ -21,9 +21,12 @@ import {
   streamRepoCommits,
 } from "@/lib/github/commits";
 import { getRateLimit } from "@/lib/github/rate-limit";
+import { RESERVE_FRACTION } from "@/lib/constants";
 
 const SERIES_B_CONCURRENCY = 5;
-const RATE_LIMIT_FLOOR = 200;
+/** Above the client's own reserve: that one refuses mid-chunk, after a PR's old
+ *  commits are deleted. This stops the backfill cleanly between chunks. */
+const RATE_LIMIT_FLOOR_FRACTION = RESERVE_FRACTION * 2;
 
 /** Module-level lock so two concurrent requests don't kick the same sync twice. */
 const inFlight = new Set<string>();
@@ -139,7 +142,7 @@ export async function syncSeriesB(
     // Process queue in concurrency-capped chunks with a rate-limit guard.
     for (let i = 0; i < queue.length; i += SERIES_B_CONCURRENCY) {
       const rl = await getRateLimit(octokit);
-      if (rl.remaining < RATE_LIMIT_FLOOR) {
+      if (rl.remaining < rl.limit * RATE_LIMIT_FLOOR_FRACTION) {
         const resetAt = new Date(rl.reset * 1000).toISOString();
         throw new Error(
           `GitHub rate limit low (${rl.remaining} left); will resume after ${resetAt}`

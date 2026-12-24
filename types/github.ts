@@ -107,6 +107,8 @@ export interface RateLimitInfo {
   remaining: number;
   reset: number;
   used: number;
+  /** GraphQL has its own hourly allowance, in points. */
+  graphql: { limit: number; remaining: number; reset: number } | null;
 }
 
 export interface IssueComment {

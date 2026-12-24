@@ -110,7 +110,7 @@ export async function listRepoIssues(
         direction: "desc",
         since: options?.since,
       }),
-      listBlockedBy(octokit, owner, repo, options?.state ?? "open"),
+      listBlockedBy(octokit, owner, repo, options?.state ?? "open", options?.since),
     ]);
 
     // Separate issues from PRs (GitHub's issues endpoint returns both)
@@ -220,6 +220,29 @@ export async function getIssue(
   }
 }
 
+declare global {
+  var __syncedStatusLabels: Set<string> | undefined;
+}
+
+const syncedStatusLabels = (globalThis.__syncedStatusLabels ??= new Set());
+
+/**
+ * Write a status label once per version of an issue. The two syncs below run
+ * on every board load, so a write that fails, or an issue that comes from the
+ * closed-issues cache with its old labels, would otherwise be sent to GitHub
+ * again on every poll. A later change to the issue makes it a new version.
+ */
+function writeStatusLabel(octokit: Octokit, issue: NormalizedIssue, labels: NormalizedLabel[]): void {
+  const version = `${issue.repo.fullName}#${issue.number}@${issue.updatedAt}`;
+  if (syncedStatusLabels.has(version)) return;
+  syncedStatusLabels.add(version);
+  updateIssue(octokit, issue.repo.owner, issue.repo.name, issue.number, {
+    labels: labels.map((l) => l.name),
+  }).catch(() => {
+    // Silently ignore — label sync is best-effort
+  });
+}
+
 /**
  * Fire-and-forget: for any closed issue that doesn't have "status: done",
  * swap its status label to "status: done" on GitHub.
@@ -242,11 +265,7 @@ export function syncClosedStatusLabels(
     issue.labels = newLabels;
 
     // Fire-and-forget GitHub update
-    updateIssue(octokit, issue.repo.owner, issue.repo.name, issue.number, {
-      labels: newLabels.map((l) => l.name),
-    }).catch(() => {
-      // Silently ignore — label sync is best-effort
-    });
+    writeStatusLabel(octokit, issue, newLabels);
   }
 }
 
@@ -288,9 +307,7 @@ export function syncClaudeStatusLabels(
     issue.labels = newLabels;
 
     // Fire-and-forget GitHub update
-    updateIssue(octokit, issue.repo.owner, issue.repo.name, issue.number, {
-      labels: newLabels.map((l) => l.name),
-    }).catch(() => {});
+    writeStatusLabel(octokit, issue, newLabels);
   }
 }
 

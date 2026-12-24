@@ -1,4 +1,5 @@
 import { Octokit } from "@octokit/rest";
+import { RequestBudget } from "./budget";
 
 declare global {
   // eslint-disable-next-line no-var
@@ -23,6 +24,10 @@ if (process.env.NODE_ENV === "development") {
  * Kept per token, because an answer depends on who asks. Pagination works
  * through it: a cached page keeps its `link` header, so the next page's URL
  * is the one cached before. Bounded, oldest entry out first.
+ *
+ * The same hook holds the request budget (lib/github/budget.ts). When it is
+ * spent, a read gets its remembered answer without asking GitHub, or fails
+ * with the reason when there is none.
  */
 const MAX_CACHED_RESPONSES = 2000;
 
@@ -31,25 +36,35 @@ interface CachedResponse {
   response: { status: number; url: string; headers: Record<string, unknown>; data: unknown };
 }
 
-function withConditionalRequests(client: Octokit): Octokit {
+function withRequestPolicy(client: Octokit): Octokit {
   const responses = new Map<string, CachedResponse>();
+  const budget = new RequestBudget();
 
   client.hook.wrap("request", async (request, options) => {
     let key: string | null = null;
+    // GraphQL is a POST, but Gira only queries with it.
+    let readUrl: string | null = null;
     try {
       const parsed = client.request.endpoint.parse(options);
       // The rate limit is never the same twice, and asking for it is free.
       if (parsed.method === "GET" && !parsed.url.endsWith("/rate_limit")) key = parsed.url;
+      readUrl = key ?? (new URL(parsed.url).pathname === "/graphql" ? parsed.url : null);
     } catch {
       key = null;
     }
     const cached = key ? responses.get(key) : undefined;
+    const refusal = readUrl ? budget.refusal(readUrl) : null;
+    if (refusal) {
+      if (cached) return cached.response as Awaited<ReturnType<typeof request>>;
+      throw refusal;
+    }
     if (cached && !options.headers["if-none-match"]) {
       options.headers = { ...options.headers, "if-none-match": cached.etag };
     }
 
     try {
       const response = await request(options);
+      budget.record(response.headers);
       const etag = response.headers.etag;
       if (key && typeof etag === "string") {
         responses.delete(key);
@@ -58,6 +73,7 @@ function withConditionalRequests(client: Octokit): Octokit {
       }
       return response;
     } catch (error) {
+      budget.record((error as { response?: { headers?: Record<string, unknown> } }).response?.headers);
       // Octokit throws on 304: unchanged, so the remembered answer still holds.
       if (cached && key && (error as { status?: number }).status === 304) {
         responses.delete(key);
@@ -85,7 +101,7 @@ const log = {
 export function getOctokit(accessToken: string): Octokit {
   let client = cache.get(accessToken);
   if (!client) {
-    client = withConditionalRequests(new Octokit({ auth: accessToken, log }));
+    client = withRequestPolicy(new Octokit({ auth: accessToken, log }));
     cache.set(accessToken, client);
   }
   return client;

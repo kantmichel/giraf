@@ -3,7 +3,8 @@ import { getRequiredSession } from "@/lib/auth";
 import { getOctokit } from "@/lib/github/client";
 import { getWorkspaceForUser } from "@/lib/db/workspace-helpers";
 import { getTrackedRepos } from "@/lib/db/tracked-repos";
-import { fetchFeatureProjects, describeGraphqlError } from "@/lib/github/projects";
+import { fetchFeatureProjects } from "@/lib/github/projects";
+import { describeGraphqlError } from "@/lib/github/errors";
 
 /**
  * The open org Projects of the tracked repos' owners: the features a month can

@@ -1,6 +1,8 @@
 import type { Octokit } from "@octokit/rest";
 import type { FeatureRef, NormalizedIssue } from "@/types/github";
 import { EPIC_ISSUE_TYPE } from "@/lib/work-kind";
+import { cachedQuery } from "./cached-query";
+import { describeGraphqlError } from "./errors";
 
 /**
  * An open org Project, read as a feature: its tickets, in the Project's own
@@ -70,14 +72,19 @@ interface ItemsQueryResult {
 // Shallow on purpose (see "Watch the cost of GraphQL queries" in CLAUDE.md):
 // per item the issue's number, repo, state, type and parent, all single
 // objects, no connection under it. Titles, labels and status are already on
-// the issues the board loaded. Measured on flipstream-io with 18 Projects,
-// type and parent included: cost 1.
+// the issues the board loaded.
+//
+// The points are not the only limit. GitHub also caps the work one query may
+// do, and past it answers RESOURCE_LIMITS_EXCEEDED: 20 Projects of up to 100
+// items in one query cost 1 point on 4 Nov 2026 and was refused every time on
+// 24 Dec, once the Projects had grown. So this asks for a few at a time, and
+// only for open ones.
 const ISSUE_FIELDS = "number state issueType { name } parent { number repository { name owner { login } } } repository { name owner { login } }";
 
 const PROJECTS_QUERY = `
-  query($owner: String!, $cursor: String) {
+  query($owner: String!, $first: Int!, $cursor: String) {
     organization(login: $owner) {
-      projectsV2(first: 20, after: $cursor) {
+      projectsV2(first: $first, after: $cursor, query: "is:open") {
         pageInfo { hasNextPage endCursor }
         nodes {
           id
@@ -100,7 +107,7 @@ const PROJECTS_QUERY = `
   }
 `;
 
-// Only for a Project with more than 100 items, which none has today.
+// Only for a Project with more than 100 items: 8 of 34 on 24 Dec 2026.
 const MORE_ITEMS_QUERY = `
   query($id: ID!, $cursor: String) {
     node(id: $id) {
@@ -119,11 +126,17 @@ const MORE_ITEMS_QUERY = `
   }
 `;
 
-// Same in-memory pattern as lib/github/releases.ts. Projects change when
-// someone plans, not on every board load, so a short window saves a GraphQL
-// call per refresh and still shows a newly added ticket within two minutes.
-const projectCache = new Map<string, { projects: FeatureProject[]; fetchedAt: number }>();
-const CACHE_TTL = 2 * 60 * 1000;
+// Projects change when someone plans, not on every board load. A full read of
+// flipstream-io took 45 queries on 24 Dec 2026, so every five minutes is about
+// 540 points an hour while someone has Gira open.
+const CACHE_TTL = 5 * 60 * 1000;
+
+const PROJECTS_PER_QUERY = 5;
+
+function isTooHeavy(error: unknown): boolean {
+  const errors = (error as { errors?: { type?: string }[] })?.errors;
+  return Array.isArray(errors) && errors.some((e) => e.type === "RESOURCE_LIMITS_EXCEEDED");
+}
 
 function issueItems(nodes: ItemNode[]): FeatureProject["items"] {
   const items: FeatureProject["items"] = [];
@@ -145,22 +158,33 @@ function issueItems(nodes: ItemNode[]): FeatureProject["items"] {
 /**
  * The open Projects of an org, each with its issues in order. Throws when
  * GitHub refuses, for callers that need to say why (the plan page asks the
- * person to sign in again). Only successes are cached.
+ * person to sign in again).
  */
-export async function fetchFeatureProjects(
+export function fetchFeatureProjects(
   octokit: Octokit,
   owner: string
 ): Promise<FeatureProject[]> {
-  const cached = projectCache.get(owner);
-  if (cached && Date.now() - cached.fetchedAt < CACHE_TTL) return cached.projects;
+  return cachedQuery(octokit, `projects ${owner}`, CACHE_TTL, () => queryProjects(octokit, owner));
+}
 
+async function queryProjects(octokit: Octokit, owner: string): Promise<FeatureProject[]> {
+  let first = PROJECTS_PER_QUERY;
+  // One Project here holds 1,500 issues: read the long ones side by side.
+  const remaining: Promise<void>[] = [];
   const projects: FeatureProject[] = [];
   let cursor: string | null = null;
-  do {
+  let more = true;
+  while (more) {
     let result: ProjectsQueryResult;
     try {
-      result = await octokit.graphql(PROJECTS_QUERY, { owner, cursor });
+      result = await octokit.graphql(PROJECTS_QUERY, { owner, first, cursor });
     } catch (error) {
+      // Too heavy even so: ask for this page again in smaller parts. Ends at
+      // one Project, so a refusal costs two extra queries at most.
+      if (isTooHeavy(error) && first > 1) {
+        first = Math.floor(first / 2);
+        continue;
+      }
       // A tracked repo owned by a person, not an org, has no org Projects:
       // that is "no features", not a failure worth asking anyone to fix.
       const errors = (error as { errors?: { type?: string }[] })?.errors;
@@ -172,29 +196,40 @@ export async function fetchFeatureProjects(
     for (const p of page.nodes) {
       if (p.closed) continue;
       const items = issueItems(p.items.nodes);
-      let itemCursor = p.items.pageInfo.hasNextPage ? p.items.pageInfo.endCursor : null;
-      while (itemCursor) {
-        const more: ItemsQueryResult = await octokit.graphql(MORE_ITEMS_QUERY, { id: p.id, cursor: itemCursor });
-        if (!more.node) break;
-        items.push(...issueItems(more.node.items.nodes));
-        itemCursor = more.node.items.pageInfo.hasNextPage ? more.node.items.pageInfo.endCursor : null;
+      const project: FeatureProject = { owner, number: p.number, title: p.title, url: p.url, items, epic: null };
+      projects.push(project);
+      if (p.items.pageInfo.hasNextPage) {
+        const rest = appendRemainingItems(octokit, p.id, p.items.pageInfo.endCursor, items);
+        // Awaited below; this only stops Node from calling it unhandled if the
+        // loop throws first.
+        rest.catch(() => {});
+        remaining.push(rest);
       }
-      const epic = items.find((i) => i.type === EPIC_ISSUE_TYPE) ?? null;
-      projects.push({ owner, number: p.number, title: p.title, url: p.url, items, epic });
     }
-    cursor = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
-  } while (cursor);
-
-  projectCache.set(owner, { projects, fetchedAt: Date.now() });
+    cursor = page.pageInfo.endCursor;
+    more = page.pageInfo.hasNextPage;
+  }
+  await Promise.all(remaining);
+  for (const project of projects) {
+    project.epic = project.items.find((i) => i.type === EPIC_ISSUE_TYPE) ?? null;
+  }
   return projects;
 }
 
-export function describeGraphqlError(error: unknown): string {
-  return (
-    (error as { errors?: { type?: string; message?: string }[] })?.errors
-      ?.map((e) => `${e.type ?? "ERROR"}: ${e.message}`)
-      .join(" | ") ?? (error instanceof Error ? error.message : String(error))
-  );
+/** The items after a Project's first 100, onto `items` in order. */
+async function appendRemainingItems(
+  octokit: Octokit,
+  projectId: string,
+  after: string | null,
+  items: ProjectItem[]
+): Promise<void> {
+  let cursor = after;
+  while (cursor) {
+    const result: ItemsQueryResult = await octokit.graphql(MORE_ITEMS_QUERY, { id: projectId, cursor });
+    if (!result.node) return;
+    items.push(...issueItems(result.node.items.nodes));
+    cursor = result.node.items.pageInfo.hasNextPage ? result.node.items.pageInfo.endCursor : null;
+  }
 }
 
 /**

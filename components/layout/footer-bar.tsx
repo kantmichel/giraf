@@ -7,7 +7,14 @@ import { useRateLimit } from "@/hooks/use-rate-limit";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { RESERVE_FRACTION } from "@/lib/constants";
 import { useState, useEffect } from "react";
+
+function allowanceColor(left: number): string {
+  if (left <= RESERVE_FRACTION) return "text-red-600 dark:text-red-400";
+  if (left <= RESERVE_FRACTION * 2) return "text-yellow-600 dark:text-yellow-400";
+  return "text-green-600 dark:text-green-400";
+}
 
 export function FooterBar({ version }: { version: string }) {
   const { data: rateLimit, dataUpdatedAt } = useRateLimit();
@@ -21,17 +28,12 @@ export function FooterBar({ version }: { version: string }) {
     return () => clearInterval(timer);
   }, []);
 
-  const remaining = rateLimit?.remaining;
-  const limit = rateLimit?.limit;
-
-  const rateLimitColor =
-    remaining === undefined
-      ? ""
-      : remaining > 1000
-        ? "text-green-600 dark:text-green-400"
-        : remaining > 100
-          ? "text-yellow-600 dark:text-yellow-400"
-          : "text-red-600 dark:text-red-400";
+  // REST and GraphQL each have an hourly allowance, and running out of either
+  // stops part of the board. Red is where Gira stops reading (RequestBudget).
+  const allowances = [
+    { name: "REST", window: rateLimit },
+    { name: "GraphQL", window: rateLimit?.graphql },
+  ];
 
   const lastSynced = dataUpdatedAt
     ? formatDistanceToNow(dataUpdatedAt, { addSuffix: true })
@@ -49,9 +51,15 @@ export function FooterBar({ version }: { version: string }) {
       <div className="flex items-center gap-4">
         <span>
           Rate limit:{" "}
-          <span className={cn(rateLimitColor)}>
-            {remaining ?? "—"} / {limit ?? "5000"}
-          </span>
+          {allowances.map(({ name, window }, i) => (
+            <span key={name}>
+              {i > 0 && " · "}
+              {name}{" "}
+              <span className={cn(window && allowanceColor(window.remaining / window.limit))}>
+                {window?.remaining ?? "—"} / {window?.limit ?? "5000"}
+              </span>
+            </span>
+          ))}
         </span>
         <span>Synced {lastSynced}</span>
       </div>
