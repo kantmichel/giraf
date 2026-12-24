@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.43.1](https://github.com/kantmichel/giraf/compare/v1.43.0...v1.43.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **github:** never spend the whole hourly allowance ([#28](https://github.com/kantmichel/giraf/issues/28)) ([105129b](https://github.com/kantmichel/giraf/commit/105129b2c2bcdddf802964c9ab930728003632a5))
+
 ## [1.43.0](https://github.com/kantmichel/giraf/compare/v1.42.0...v1.43.0) (2026-11-05)
 
 
