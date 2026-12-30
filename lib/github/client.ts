@@ -31,6 +31,14 @@ if (process.env.NODE_ENV === "development") {
  */
 const MAX_CACHED_RESPONSES = 2000;
 
+/**
+ * Without this header GitHub answers with 2022-11-28, which it removes on
+ * 10 Mar 2028 and already warns about on issue updates. This version drops the
+ * singular `assignee` and a pull request's `merge_commit_sha`: read `assignees`.
+ * Octokit's types may still offer the removed fields.
+ */
+const GITHUB_API_VERSION = "2026-03-10";
+
 interface CachedResponse {
   etag: string;
   response: { status: number; url: string; headers: Record<string, unknown>; data: unknown };
@@ -41,6 +49,7 @@ function withRequestPolicy(client: Octokit): Octokit {
   const budget = new RequestBudget();
 
   client.hook.wrap("request", async (request, options) => {
+    options.headers = { ...options.headers, "x-github-api-version": GITHUB_API_VERSION };
     let key: string | null = null;
     // GraphQL is a POST, but Gira only queries with it.
     let readUrl: string | null = null;
