@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.43.2](https://github.com/kantmichel/giraf/compare/v1.43.1...v1.43.2) (2026-12-30)
+
+
+### Bug Fixes
+
+* **github:** ask for REST API version 2026-03-10 ([#30](https://github.com/kantmichel/giraf/issues/30)) ([0f111ca](https://github.com/kantmichel/giraf/commit/0f111caf7ce1a1ee45dac0727b47562379745f14))
+
 ## [1.43.1](https://github.com/kantmichel/giraf/compare/v1.43.0...v1.43.1) (2026-12-24)
 
 
